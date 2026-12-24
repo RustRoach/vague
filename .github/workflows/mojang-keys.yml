@@ -1,0 +1,14 @@
+name: Mojang's public keys
+on:
+  push:
+    branches: [mojang-keys-job]
+permissions: {}
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Does Mojang answer?
+        run: |
+          curl -sS --proto '=https' --max-time 30 -A kubejs-templates-sharing -o keys.json -w 'status %{http_code}, %{size_download} bytes, %{content_type}\n' https://api.minecraftservices.com/publickeys
+          jq -c 'to_entries | map({(.key): (.value | length)}) | add' keys.json
