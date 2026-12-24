@@ -5,8 +5,6 @@ on:
   schedule:
     - cron: '41 1 * * *'
   workflow_dispatch:
-  push:
-    branches: [mojang-keys-job]
 permissions:
   contents: write
 concurrency: mojang-keys
