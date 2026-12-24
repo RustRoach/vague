@@ -1,0 +1,21 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "kjsgui",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": true,
+	// The mod signs in to one address, so there are no preview addresses.
+	"preview_urls": false,
+	// Nothing about visitors is logged.
+	"observability": { "enabled": false },
+	// No ID here on purpose: Wrangler makes the database the first time you deploy.
+	"d1_databases": [{ "binding": "DB", "database_name": "kjsgui", "migrations_dir": "migrations" }],
+	// Once a day: delete what is out of date and get Mojang's newest public keys.
+	"triggers": { "crons": ["17 3 * * *"] },
+	// Per visitor and minute, counted by Cloudflare. See LIMITS in src/uploads.js for the limits per player.
+	"ratelimits": [
+		{ "name": "READ_LIMIT", "namespace_id": "4001", "simple": { "limit": 120, "period": 60 } },
+		{ "name": "SIGN_IN_LIMIT", "namespace_id": "4002", "simple": { "limit": 10, "period": 60 } },
+		{ "name": "WRITE_LIMIT", "namespace_id": "4003", "simple": { "limit": 10, "period": 60 } }
+	]
+}
