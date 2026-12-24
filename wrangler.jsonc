@@ -10,7 +10,7 @@
 	"observability": { "enabled": false },
 	// No ID here on purpose: Wrangler makes the database the first time you deploy.
 	"d1_databases": [{ "binding": "DB", "database_name": "kjsgui", "migrations_dir": "migrations" }],
-	// Once a day: delete what is out of date and get Mojang's newest public keys.
+	// Once a day: delete what is out of date.
 	"triggers": { "crons": ["17 3 * * *"] },
 	// Per visitor and minute, counted by Cloudflare. See LIMITS in src/uploads.js for the limits per player.
 	"ratelimits": [

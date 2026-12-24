@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createPublicKey, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
+import KEYS from '../src/mojang-keys.js';
 
 /** The service in Cloudflare's own runtime, with a pretend Mojang that has its own keys. */
 const HOST = 'sharing.example', DAY = 24 * 60 * 60 * 1000;
@@ -12,30 +13,27 @@ const b64 = bytes => Buffer.from(bytes).toString('base64');
 const spki = async pair => new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
 const sign = async (pair, data) => b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, typeof data === 'string' ? new TextEncoder().encode(data) : data));
 const CODE = 'KJST1.0a1b2c3d.abc_DEF-123';
-let mf, db, mojang, mojangDown = false, mojangAsked = 0, ip = 0;
+let mf, db, mojang, ip = 0;
 
-async function start() {
+async function proofKeys() {
+	const list = async pair => [{ publicKey: b64(await spki(pair)) }];
+	return { profilePropertyKeys: await list(mojang.profile), playerCertificateKeys: await list(mojang.certificate) };
+}
+
+async function start(keys) {
 	return new Miniflare(convertV4MiniflareOptions({
 		modulesRoot: 'src',
 		modules: ['index.js', ...readdirSync('src').filter(f => f !== 'index.js')].map(f => ({ type: 'ESModule', path: 'src/' + f, contents: readFileSync('src/' + f, 'utf8') })),
 		compatibilityDate: '2026-12-01',
 		d1Databases: { DB: 'test' },
 		ratelimits: { READ_LIMIT: { namespace_id: '1', simple: { limit: 120, period: 60 } }, SIGN_IN_LIMIT: { namespace_id: '2', simple: { limit: 10, period: 60 } }, WRITE_LIMIT: { namespace_id: '3', simple: { limit: 10, period: 60 } } },
-		async outboundService(request) {
-			mojangAsked++;
-
-			if (mojangDown || request.url !== 'https://api.minecraftservices.com/publickeys') {
-				return new Response('no', { status: 403 });
-			}
-
-			const list = async pair => [{ publicKey: b64(await spki(pair)) }];
-			return Response.json({ profilePropertyKeys: await list(mojang.profile), playerCertificateKeys: await list(mojang.certificate) });
-		}
+		bindings: { MOJANG_KEYS: keys },
+		outboundService: () => assert.fail('the service asks nobody anything')
 	}));
 }
 
-async function setUp() {
-	mf = await start();
+async function setUp(keys) {
+	mf = await start(keys);
 	db = await mf.getD1Database('DB');
 
 	for (const file of readdirSync('migrations').sort()) {
@@ -49,7 +47,7 @@ async function setUp() {
 
 before(async () => {
 	mojang = { profile: await make('SHA-1'), certificate: await make('SHA-1') };
-	await setUp();
+	await setUp(await proofKeys());
 });
 after(() => mf.dispose());
 // Other accounts in every test, because the limits for each account go on from one to the next.
@@ -57,7 +55,6 @@ let ANN, BEN;
 beforeEach(async () => {
 	ANN = randomBytes(16).toString('hex');
 	BEN = randomBytes(16).toString('hex');
-	mojangDown = false;
 	ip++;
 	await db.batch(['contents', 'uploads', 'upload_counts', 'sessions', 'used_challenges'].map(t => db.prepare('DELETE FROM ' + t)));
 });
@@ -268,43 +265,25 @@ test('limits for each visitor and each account', async () => {
 	assert.equal((await call('POST', '/v1/uploads', { token: day.token, body: await upload(day), from: 120 })).code, 'too_many_today');
 });
 
-test('when Mojang changes its keys or is away', async () => {
-	const usual = [mf, db, mojang];
-	const stored = async (age, keys) => db.prepare("INSERT INTO settings (name, value) VALUES ('mojang_keys', ?1)")
-		.bind(JSON.stringify({ profile: [b64(await spki(keys.profile))], certificate: [b64(await spki(keys.certificate))], fetched: Date.now() - age })).run();
+test('without the keys from Mojang nobody signs in', async () => {
+	const usual = [mf, db], keys = await proofKeys();
 
-	const with_ = async what => {
-		await setUp();
-
+	for (const missing of [{ profilePropertyKeys: [], playerCertificateKeys: [] }, { ...keys, playerCertificateKeys: [] }]) {
 		try {
-			await what();
+			await setUp(missing);
+			const answer = await call('POST', '/v1/sign-in', { body: await proof(await player('Ann', ANN)) });
+			assert.deepEqual([answer.status, answer.code], [503, 'not_ready']);
+			assert.equal((await call('GET', '/v1/uploads')).status, 200, 'browsing works');
 		} finally {
 			await mf.dispose();
+			[mf, db] = usual;
 		}
-	};
-
-	try {
-		mojang = { profile: await make('SHA-1'), certificate: await make('SHA-1') };
-		await with_(async () => {
-			await stored(20 * 60 * 1000, usual[2]);
-			await signedInPlayer('Ann', ANN);
-			assert.equal((await db.prepare("SELECT value FROM settings WHERE name = 'mojang_keys'").first()).value.includes(b64(await spki(mojang.certificate))), true, 'the new keys are kept');
-		});
-		mojangDown = true;
-		await with_(async () => {
-			await stored(3 * DAY, mojang);
-			await signedInPlayer('Ann', ANN);
-			mojangAsked = 0;
-			await signedInPlayer('Ben', BEN);
-			assert.equal(mojangAsked, 0, "doesn't ask again at once");
-		});
-		await with_(async () => {
-			const answer = await call('POST', '/v1/sign-in', { body: await proof(await player('Ann', ANN)) });
-			assert.deepEqual([answer.status, answer.code], [500, 'broken'], 'without any keys nobody gets in');
-		});
-	} finally {
-		[mf, db, mojang] = usual;
 	}
+});
+
+test('the file with the keys has the right shape', () => {
+	assert.deepEqual(Object.keys(KEYS), ['profilePropertyKeys', 'playerCertificateKeys']);
+	Object.values(KEYS).flat().forEach(k => assert.equal(createPublicKey({ key: Buffer.from(k.publicKey, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType, 'rsa'));
 });
 
 test('the daily clean-up', async () => {

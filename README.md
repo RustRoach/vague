@@ -33,6 +33,9 @@ A challenge works once and for two minutes. The service's own address is part of
 
 Accounts that Mojang doesn't know have no certificate. They can browse and download.
 
+Mojang's public keys are in `src/mojang-keys.js`. The service can't fetch them itself, because Mojang turns requests from Cloudflare away. They change
+rarely. When they do, nobody can sign in until the file is updated from `https://api.minecraftservices.com/publickeys`.
+
 ## What it keeps
 
 | What | How long |

@@ -1,5 +1,4 @@
 import { Refused, json, limit } from './http.js';
-import { refreshKeys } from './mojang.js';
 import { cleanUp, makeChallenge, signIn, signedIn } from './signin.js';
 import { add, get, list, mine, remove } from './uploads.js';
 
@@ -62,6 +61,5 @@ export default {
 	/** Once a day, see "triggers" in wrangler.jsonc. */
 	async scheduled(controller, env) {
 		await cleanUp(env);
-		await refreshKeys(env);
 	}
 };

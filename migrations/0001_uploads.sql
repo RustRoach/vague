@@ -1,4 +1,4 @@
--- Values the service makes or fetches itself: the key for its challenges and Mojang's public keys.
+-- Values the service makes itself: the key for its challenges.
 CREATE TABLE settings (
 	name TEXT PRIMARY KEY,
 	value TEXT NOT NULL
