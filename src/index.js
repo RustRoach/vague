@@ -1,4 +1,7 @@
 import { Refused, json, limit } from './http.js';
+import { refreshKeys } from './keys.js';
+import { report, vote } from './opinions.js';
+import { address } from './settings.js';
 import { cleanUp, makeChallenge, signIn, signedIn } from './signin.js';
 import { add, get, list, mine, remove } from './uploads.js';
 
@@ -10,13 +13,20 @@ async function answer(request, env) {
 	const visitor = request.headers.get('cf-connecting-ip') ?? '';
 	const what = request.method + ' ' + url.pathname;
 	const one = /^\/v1\/uploads\/([A-Za-z0-9_-]{12})$/.exec(url.pathname);
+	const about = /^\/v1\/uploads\/([A-Za-z0-9_-]{12})\/(vote|report)$/.exec(url.pathname);
 
 	if (request.method === 'GET') {
 		await limit(env.READ_LIMIT, visitor);
 	}
 
 	if (what === 'GET /') {
-		return new Response('This is a sharing service for the Minecraft mod KubeJS Templates. Open the mod in the game to use it.\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+		return new Response('This is a sharing service for the Minecraft mod KubeJS Templates. Open the mod in the game to use it.\nThe code to run your own is at /source\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+	} else if (what === 'GET /source') {
+		const source = await address(env, 'source_url');
+
+		if (source) {
+			return new Response(null, { status: 302, headers: { location: source, 'cache-control': 'no-store' } });
+		}
 	} else if (what === 'GET /v1') {
 		return json(ABOUT);
 	} else if (what === 'GET /v1/uploads') {
@@ -38,6 +48,11 @@ async function answer(request, env) {
 	} else if (one && request.method === 'DELETE') {
 		await limit(env.WRITE_LIMIT, visitor);
 		return json(await remove(one[1], await signedIn(request, env), env));
+	} else if (about && request.method === 'POST') {
+		await limit(env.OPINION_LIMIT, visitor);
+		const account = await signedIn(request, env);
+		await limit(env.OPINION_LIMIT, account);
+		return json(await (about[2] === 'vote' ? vote : report)(about[1], request, account, env));
 	}
 
 	throw new Refused(404, 'unknown', 'There is nothing here');
@@ -61,5 +76,6 @@ export default {
 	/** Once a day, see "triggers" in wrangler.jsonc. */
 	async scheduled(controller, env) {
 		await cleanUp(env);
+		await refreshKeys(env);
 	}
 };

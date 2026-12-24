@@ -1,6 +1,6 @@
 {
 	"name": "kubejs-templates-sharing",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"description": "The small service behind sharing in the KubeJS Templates mod",
 	"license": "MIT",
 	"private": true,
@@ -8,7 +8,8 @@
 	"scripts": {
 		"test": "node --test test/*.test.js",
 		"dev": "wrangler d1 migrations apply DB --local && wrangler dev",
-		"deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote"
+		"deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
+		"update": "wrangler d1 migrations apply DB --remote && wrangler deploy"
 	},
 	"devDependencies": {
 		"wrangler": "^4.177.0"

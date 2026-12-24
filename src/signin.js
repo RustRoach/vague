@@ -83,7 +83,8 @@ export async function cleanUp(env) {
 	await env.DB.batch([
 		env.DB.prepare('DELETE FROM used_challenges WHERE expires < ?1').bind(now),
 		env.DB.prepare('DELETE FROM sessions WHERE expires < ?1').bind(now),
-		env.DB.prepare('DELETE FROM upload_counts WHERE day < ?1').bind(Math.floor(now / (24 * 60 * 60 * 1000)))
+		env.DB.prepare('DELETE FROM upload_counts WHERE day < ?1').bind(Math.floor(now / (24 * 60 * 60 * 1000))),
+		env.DB.prepare('DELETE FROM action_counts WHERE day < ?1').bind(Math.floor(now / (24 * 60 * 60 * 1000)))
 	]);
 }
 

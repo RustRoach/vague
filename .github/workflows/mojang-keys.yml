@@ -1,14 +1,27 @@
+# Looks once a day whether Mojang has new public keys, and puts them in src/mojang-keys.json. Uses no secrets.
+# GitHub mails the owner of the repository when it fails. The service gets the file from here by itself, see the README.
 name: Mojang's public keys
 on:
+  schedule:
+    - cron: '41 1 * * *'
+  workflow_dispatch:
   push:
     branches: [mojang-keys-job]
-permissions: {}
+permissions:
+  contents: write
+concurrency: mojang-keys
 jobs:
-  look:
+  update:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Does Mojang answer?
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: node scripts/mojang-keys.js
+      - name: Save new keys
         run: |
-          curl -sS --proto '=https' --max-time 30 -A kubejs-templates-sharing -o keys.json -w 'status %{http_code}, %{size_download} bytes, %{content_type}\n' https://api.minecraftservices.com/publickeys
-          jq -c 'to_entries | map({(.key): (.value | length)}) | add' keys.json
+          if ! git diff --quiet -- src/mojang-keys.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Update Mojang's public keys" -- src/mojang-keys.json
+            git push
+          fi

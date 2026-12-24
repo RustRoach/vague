@@ -1,6 +1,6 @@
 import { fromBase64, utf8 } from './bytes.js';
 import { Refused } from './http.js';
-import KEYS from './mojang-keys.js';
+import { mojangKeys } from './keys.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const RSA = hash => ({ name: 'RSASSA-PKCS1-v1_5', hash });
@@ -19,7 +19,7 @@ async function signedByAny(list, data, signature) {
 
 /** Whether Mojang signed this. Mojang signs with SHA-1, so there is no choice here. */
 async function signedByMojang(env, which, data, signature) {
-	const list = (env.MOJANG_KEYS ?? KEYS)[which].map(k => k.publicKey);
+	const list = (await mojangKeys(env))[which].map(k => k.publicKey);
 
 	if (!list.length) {
 		throw new Refused(503, 'not_ready', 'Signing in is not switched on yet');
