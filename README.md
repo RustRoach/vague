@@ -33,8 +33,18 @@ A challenge works once and for two minutes. The service's own address is part of
 
 Accounts that Mojang doesn't know have no certificate. They can browse and download.
 
-Mojang's public keys are in `src/mojang-keys.js`. The service can't fetch them itself, because Mojang turns requests from Cloudflare away. They change
-rarely. When they do, nobody can sign in until the file is updated from `https://api.minecraftservices.com/publickeys`.
+## Mojang's public keys
+
+The keys that all of this is checked with are in `src/mojang-keys.js`. They are public. The service can't fetch them itself, because Mojang turns
+requests from Cloudflare away. Mojang changes them rarely. When it does, sign-ins are refused with `not_proven`, for everybody at once or for more and
+more players.
+
+To update them:
+
+1. Open `https://api.minecraftservices.com/publickeys` in a browser.
+2. Copy the lists `profilePropertyKeys` and `playerCertificateKeys` into `src/mojang-keys.js`, in place of the old ones. Take every key in them, and
+   leave out the other lists.
+3. Run `npm test`, which checks that they are keys, and then `npm run deploy`.
 
 ## What it keeps
 

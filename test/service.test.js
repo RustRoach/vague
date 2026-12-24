@@ -283,6 +283,7 @@ test('without the keys from Mojang nobody signs in', async () => {
 
 test('the file with the keys has the right shape', () => {
 	assert.deepEqual(Object.keys(KEYS), ['profilePropertyKeys', 'playerCertificateKeys']);
+	Object.values(KEYS).forEach(list => assert.ok(list.length));
 	Object.values(KEYS).flat().forEach(k => assert.equal(createPublicKey({ key: Buffer.from(k.publicKey, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType, 'rsa'));
 });
 
