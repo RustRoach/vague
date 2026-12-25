@@ -473,7 +473,7 @@ test('which words', () => {
 	}
 
 	for (const text of ['Brass', 'Grass and glass', 'Classic assembly', 'Scunthorpe', 'Shitake soup', 'Raccoon', 'Cocktail', 'Peacock', 'Grape', 'Scrape', 'Cumin', 'Document', 'Assassin', 'Hello world', 'Bastard sword', 'Hoe', 'Nether hell', 'Title', 'Fire retardant', 'Analysis', 'Saltwater',
-		'A B C D E F G H I', '3x3 455 mB', '1.21.1', '255 5 5', 'Pass it on', 'Push it', 'Compass', 'Titanium', 'Swanky', 'Spice', 'Circumference', '']) {
+		'A B C D E F G H I', '3x3 455 mB', '1.21.1', '255 5 5', 'Pass it on', 'Push it', 'Compass', 'Titanium', 'Swanky', 'Spice', 'Circumference', 'Smelts in 45s', 'odporno\u015b\u0107', '\u043a\u0430\u043a', '']) {
 		assert.equal(badWord(text), null, text);
 	}
 });
