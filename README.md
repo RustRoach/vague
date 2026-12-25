@@ -11,6 +11,7 @@ The mod itself is closed source and isn't in here.
 | --- | --- | --- |
 | `GET /v1` | Says which service this is | |
 | `GET /v1/uploads?q=&before=&sort=` | 24 uploads, newest first, or the best rated with `sort=best`. `@create` in the search finds what needs the mod Create. | |
+| `GET /v1/uploads?ids=` | Up to 24 uploads by their IDs, with commas between them | |
 | `GET /v1/uploads/{id}` | One upload with its templates | |
 | `GET /v1/challenge` | Something to sign for signing in | |
 | `POST /v1/sign-in` | Signs in for an hour | |
@@ -18,7 +19,7 @@ The mod itself is closed source and isn't in here.
 | `POST /v1/uploads` | Uploads one or more templates | Yes |
 | `DELETE /v1/uploads/{id}` | Deletes your own upload | Yes |
 | `POST /v1/uploads/{id}/vote` | `{"vote": "heart"}`, `"coal"` or `null` | Yes |
-| `POST /v1/uploads/{id}/report` | `{"about": "upload", "reason": "harmful"}`. About `upload` or `uploader`, for a reason that is `harmful`, `stolen`, `offensive` or `misleading` | Yes |
+| `POST /v1/uploads/{id}/report` | `{"about": "upload", "reason": "harmful"}`. About `upload` or `uploader`, for a reason that is `harmful`, `stolen`, `offensive` or `misleading`. An upload can also be `broken`. | Yes |
 | `GET /source` | Leads to this code | |
 
 An answer that went wrong looks like `{"code": "too_big", "error": "That is too big"}`.
@@ -44,7 +45,9 @@ When three different accounts report an upload, it is marked. It stays, and ever
 warns before a download. The same goes for everything from an uploader that three accounts reported, later uploads too. Nobody gets a message about a report,
 and nobody can see who reported or how often.
 
-Some accounts can't be reported. Add your own, so that nobody can mark the uploads of the person who runs the service. Upload something first, and
+An upload that three different accounts call broken gets a sign of its own. It moves down too, but stands above what was reported for another reason.
+
+Some accounts can't be reported, for anything. Add your own, so that nobody can mark the uploads of the person who runs the service. Upload something first, and
 then run this with your username:
 
 ```
@@ -52,6 +55,18 @@ npx wrangler d1 execute DB --remote --command "INSERT INTO exempt_accounts SELEC
 ```
 
 It goes by the account and not by the name, so it still counts when the name changes, and nobody else can use it.
+
+## Hiding an uploader
+
+Every upload comes with `uploader`, a random ID that stands for the account that made it. It stays the same when the player changes their name, and the
+account can't be worked out from it. The mod uses it to hide everything from an uploader that a player blocked. Whom a player blocked is only kept on the
+player's own computer. The service never hears about it.
+
+## Words that aren't allowed
+
+An upload is refused with `words` when its name or description, or the name or description of a template in it, has a word that isn't allowed. The lists are in
+`src/words.js`: swear words and slurs in a few languages. Mild ones like "damn" are fine. It also finds common tricks, like numbers in place of letters. No list finds
+everything, so somebody still has to look when players report an upload as offensive.
 
 ## Mojang's public keys
 
@@ -90,13 +105,15 @@ To update the keys by hand, run `node scripts/mojang-keys.js` or copy the lists 
 | How often an account uploaded, voted and reported today | Deleted within a day |
 | Votes, with the account ID | Until the vote is taken back or the upload is removed |
 | Reports of an upload, with the account ID and the reason | Until the upload is removed |
+| Who called an upload broken, with the account ID | Until the upload is removed |
+| The random ID of an uploader, with the account ID | Until the owner of the database deletes it |
 | Reports of an uploader, with both account IDs and the reason | Until the owner of the database deletes them |
 
 Nothing is logged. The account ID is never sent to anyone, and neither is who voted or reported. Cloudflare sees the IP address of every visitor, as with any website, and uses it here to
 count requests for each minute. D1 can restore a database to any minute of the last 7 days (30 on the paid plan), so something that was removed can be
 brought back by the owner of the database for that long.
 
-**What the service doesn't check:** what is in a template. It only looks at the outside. The mod reads and checks every template on the computer of
+**What the service doesn't check:** what a template does. It only looks at the outside and at its name and description. The mod reads and checks every template on the computer of
 the player who downloads it.
 
 ## Limits
@@ -147,6 +164,15 @@ To take the mark off an upload or an uploader, delete the reports too, or the ne
 DELETE FROM upload_reports WHERE n = (SELECT n FROM uploads WHERE id = 'the ID');
 UPDATE uploads SET reported = 0 WHERE id = 'the ID';
 ```
+
+The same for the yellow sign of something broken:
+
+```sql
+DELETE FROM broken_reports WHERE n = (SELECT n FROM uploads WHERE id = 'the ID');
+UPDATE uploads SET broken = 0 WHERE id = 'the ID';
+```
+
+And for an uploader:
 
 ```sql
 DELETE FROM uploader_reports WHERE uploader = (SELECT account FROM uploads WHERE id = 'the ID');

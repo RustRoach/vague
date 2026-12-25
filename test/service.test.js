@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { follows, readKeys, same } from '../src/keys-check.js';
+import { badWord } from '../src/words.js';
 import KEYS from '../src/mojang-keys.json' with { type: 'json' };
 
 /** The service in Cloudflare's own runtime, with a pretend Mojang that has its own keys. */
@@ -13,7 +15,9 @@ const make = hash => crypto.subtle.generateKey(rsa(hash), true, ['sign', 'verify
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 const spki = async pair => new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
 const sign = async (pair, data) => b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, typeof data === 'string' ? new TextEncoder().encode(data) : data));
-const CODE = 'KJST1.0a1b2c3d.abc_DEF-123';
+/** A share code as the mod makes it. */
+const code = (name, description = '', json = JSON.stringify({ format: 1, name, description, body: "f('x')" })) => 'KJST1.' + crc32(json).toString(16).padStart(8, '0') + '.' + deflateRawSync(json).toString('base64url');
+const CODE = code('Brass'), CODE2 = code('Bronze', 'Copper and tin');
 let mf, db, mojang, ip = 0;
 
 async function proofKeys() {
@@ -60,7 +64,7 @@ beforeEach(async () => {
 	ANN = randomBytes(16).toString('hex');
 	BEN = randomBytes(16).toString('hex');
 	ip++;
-	await db.batch(['contents', 'uploads', 'upload_counts', 'action_counts', 'votes', 'upload_reports', 'uploader_reports', 'exempt_accounts', 'sessions', 'used_challenges'].map(t => db.prepare('DELETE FROM ' + t)));
+	await db.batch(['contents', 'uploads', 'upload_counts', 'action_counts', 'votes', 'upload_reports', 'broken_reports', 'uploader_reports', 'uploader_ids', 'exempt_accounts', 'sessions', 'used_challenges'].map(t => db.prepare('DELETE FROM ' + t)));
 });
 
 async function call(method, path, { body, token, host = HOST, from = ip } = {}) {
@@ -109,17 +113,18 @@ async function signedInPlayer(name, id) {
 
 test('upload, browse, download, remove', async () => {
 	const ann = await signedInPlayer('Ann_1', ANN);
-	const made = await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann, { templates: [CODE, CODE + 'x'] }) });
+	const made = await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann, { templates: [CODE, CODE2] }) });
 	assert.equal(made.status, 201);
 	assert.equal(made.username, 'Ann_1');
 	const { uploads, next } = await call('GET', '/v1/uploads');
 	assert.equal(next, null);
 	assert.equal(uploads.length, 1);
-	const { created, ...rest } = uploads[0];
+	const { created, uploader, ...rest } = uploads[0];
+	assert.match(uploader, /^[A-Za-z0-9_-]{12}$/);
 	assert.ok(Math.abs(created - Date.now()) < 10_000);
-	assert.deepEqual(rest, { id: made.id, name: 'Brass things', description: 'Three recipes', username: 'Ann_1', mods: [{ id: 'create', name: 'Create' }, { id: 'kubejs_create', name: 'KubeJS Create' }], minecraft: '1.21.1', kubejs: '2101.7.2-build.382', mod: '0.5.0', templates: 2, hearts: 0, coals: 0, reported: false, uploaderReported: false, reportable: true });
+	assert.deepEqual(rest, { id: made.id, name: 'Brass things', description: 'Three recipes', username: 'Ann_1', mods: [{ id: 'create', name: 'Create' }, { id: 'kubejs_create', name: 'KubeJS Create' }], minecraft: '1.21.1', kubejs: '2101.7.2-build.382', mod: '0.5.0', templates: 2, hearts: 0, coals: 0, broken: false, reported: false, uploaderReported: false, reportable: true });
 	assert.ok(!JSON.stringify(uploads).includes(ANN), 'the account ID stays inside');
-	assert.deepEqual((await call('GET', '/v1/uploads/' + made.id)).codes, [CODE, CODE + 'x']);
+	assert.deepEqual((await call('GET', '/v1/uploads/' + made.id)).codes, [CODE, CODE2]);
 	assert.equal((await call('GET', '/v1/mine', { token: ann.token })).uploads.length, 1);
 	assert.equal((await call('DELETE', '/v1/uploads/' + made.id, { token: ann.token })).status, 200);
 	assert.equal((await call('GET', '/v1/uploads/' + made.id)).status, 404);
@@ -200,7 +205,7 @@ test('a new username shows on old uploads too', async () => {
 test('sizes and shapes', async () => {
 	const wrong = [
 		{ name: '' }, { name: ' \u200b ' }, { name: 5 }, { name: 'x'.repeat(49) }, { description: 'x'.repeat(501) }, { mods: 'create' }, { mods: [{ id: 'Create', name: 'x' }] }, { mods: [null] },
-		{ mods: Array.from({ length: 41 }, (_, i) => ({ id: 'mod' + i, name: 'x' })) }, { templates: [] }, { templates: ['hello'] }, { templates: [CODE + ' <b>'] }, { templates: Array(31).fill(CODE) },
+		{ mods: Array.from({ length: 41 }, (_, i) => ({ id: 'mod' + i, name: 'x' })) }, { templates: [] }, { templates: ['hello'] }, { templates: [CODE + ' <b>'] }, { templates: Array(31).fill(CODE) }, { templates: ['KJST1.0a1b2c3d.abc_DEF-123'] }, { templates: [code(5)] }, { templates: [code('x', [])] }, { templates: [code('', '', '[')] },
 		{ minecraft: '1.21 1' }, { kubejs: undefined }, { mod: 'x'.repeat(65) }
 	];
 
@@ -213,6 +218,7 @@ test('sizes and shapes', async () => {
 	ip++;
 	const p = await signedInPlayer('Ann', ANN);
 	assert.equal((await call('POST', '/v1/uploads', { token: p.token, body: await upload(p, { templates: ['KJST1.0a1b2c3d.' + 'a'.repeat(200_001)] }) })).status, 413);
+	assert.equal((await call('POST', '/v1/uploads', { token: p.token, body: await upload(p, { templates: [code('x'.repeat(5_000_000))] }) })).status, 413, 'a small code that unpacks to a lot');
 	assert.equal((await call('POST', '/v1/uploads', { token: p.token, body: 'x'.repeat(300_001) })).status, 413);
 	assert.equal((await call('POST', '/v1/uploads', { token: p.token, body: '[]' })).status, 400);
 	assert.equal((await call('POST', '/v1/uploads', { token: p.token, body: '{' })).status, 400);
@@ -395,10 +401,87 @@ test('some accounts can not be reported, whatever the mod does', async () => {
 	assert.deepEqual((await newest()).map(u => [u.reported, u.uploaderReported, u.reportable]), [[false, false, false], [true, true, true]]);
 });
 
+test('broken uploads: a sign of their own, above what was reported', async () => {
+	const ann = await signedInPlayer('Ann', ANN), people = await strangers(3), ids = {};
+
+	for (const name of ['Both', 'Broken', 'Bad', 'Good']) {
+		ids[name] = (await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann, { name }) })).id;
+	}
+
+	const send = (p, name, reason, about = 'upload') => call('POST', `/v1/uploads/${ids[name]}/report`, { token: p.token, body: { about, reason } });
+	assert.equal((await send(people[0], 'Good', 'broken', 'uploader')).status, 400, 'only an upload can be broken');
+
+	for (const p of people) {
+		assert.ok((await newest()).every(u => !u.broken && !u.reported));
+		// The same account can say both.
+		const answers = await Promise.all([send(p, 'Broken', 'broken'), send(p, 'Both', 'broken'), send(p, 'Both', 'harmful'), send(p, 'Bad', 'stolen'), send(people[0], 'Good', 'broken')]);
+		assert.ok(answers.every(a => a.status === 200));
+	}
+
+	assert.deepEqual((await newest()).map(u => [u.name, u.broken, u.reported]), [['Good', false, false], ['Broken', true, false], ['Bad', false, true], ['Both', true, true]]);
+	assert.equal((await call('GET', '/v1/uploads/' + ids.Broken)).broken, true);
+	await call('DELETE', '/v1/uploads/' + ids.Broken, { token: ann.token });
+	assert.equal((await db.prepare('SELECT count(*) AS n FROM broken_reports').first()).n, 4);
+});
+
+test('an uploader has the same ID in every list, and it says nothing about the account', async () => {
+	const ann = await signedInPlayer('Ann', ANN), ben = await signedInPlayer('Ben', BEN);
+	const first = await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann) });
+	const before = (await call('GET', '/v1/uploads/' + first.id)).uploader;
+	await call('DELETE', '/v1/uploads/' + first.id, { token: ann.token });
+	ann.name = 'Anna';
+	await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann) });
+	await call('POST', '/v1/uploads', { token: ben.token, body: await upload(ben) });
+	const [b, a] = await newest();
+	assert.equal(a.uploader, before, 'also after removing everything, and with a new name');
+	assert.notEqual(b.uploader, before);
+	assert.ok(![ANN, BEN].some(id => (a.uploader + b.uploader).includes(id)));
+});
+
+test('some uploads by their IDs', async () => {
+	const ann = await signedInPlayer('Ann', ANN), ids = [];
+
+	for (const name of ['One', 'Two', 'Three']) {
+		ids.push((await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann, { name }) })).id);
+	}
+
+	const some = ids => call('GET', '/v1/uploads?ids=' + ids.join(','));
+	const { uploads, next } = await some([ids[0], 'aaaaaaaaaaaa', ids[2]]);
+	assert.deepEqual([uploads.map(u => u.name), next], [['Three', 'One'], null]);
+
+	for (const wrong of [[], ["aaaaaaaaaaa'"], Array(25).fill(ids[0])]) {
+		assert.equal((await some(wrong)).status, 400);
+	}
+});
+
+test('words that are not allowed, also in the templates', async () => {
+	const ann = await signedInPlayer('Ann', ANN), send = async change => (await call('POST', '/v1/uploads', { token: ann.token, body: await upload(ann, change) })).code;
+
+	for (const change of [{ name: 'Shitty things' }, { description: 'what the f u c k' }, { templates: [CODE, code('B1tch')] }, { templates: [code('Fine', 'a55')] }]) {
+		ip++;
+		assert.equal(await send({ ...change, mod: '0.8.0' }), 'words', JSON.stringify(change));
+	}
+
+	assert.equal(await send({ name: 'Shitty things', mod: '0.7.2' }), 'bad_request', 'an answer that this version knows');
+	assert.equal((await db.prepare('SELECT count(*) AS n FROM uploads').first()).n, 0);
+	assert.equal(await send({ name: 'Brass', description: 'Assembly, for Scunthorpe', templates: [code('Bastard sword')] }), undefined);
+});
+
+test('which words', () => {
+	for (const text of ['fuck', 'FUUUCK you', 'f u c k', 'f.u.c.k', 'sh1t', 'b00bs', '$hit', 'a55', 'a55ho1e', 'f*ck', 'Sh*t', 'motherfucker', 'bad ass', 'сука', 'fu\u0441k', 'f\u00fcck', 'ass123', 'fuck_you', 'shiiit', 'Schei\u00dfe']) {
+		assert.ok(badWord(text), text);
+	}
+
+	for (const text of ['Brass', 'Grass and glass', 'Classic assembly', 'Scunthorpe', 'Shitake soup', 'Raccoon', 'Cocktail', 'Peacock', 'Grape', 'Scrape', 'Cumin', 'Document', 'Assassin', 'Hello world', 'Bastard sword', 'Hoe', 'Nether hell', 'Title', 'Fire retardant', 'Analysis', 'Saltwater',
+		'A B C D E F G H I', '3x3 455 mB', '1.21.1', '255 5 5', 'Pass it on', 'Push it', 'Compass', 'Titanium', 'Swanky', 'Spice', 'Circumference', '']) {
+		assert.equal(badWord(text), null, text);
+	}
+});
+
 test('reported uploads come last on all pages together, however the list is sorted', async () => {
-	const add = db.prepare("INSERT INTO uploads (id, account, username, name, description, mods, minecraft, kubejs, mod_version, templates, created, search, search_mods, hearts, coals, reported, uploader_reported) VALUES (?1, 'x', 'X', ?2, '', '[]', '1.21.1', '1', '1', 1, 1, 'thing', '', ?3, ?4, ?5, ?6)");
-	const all = Array.from({ length: 80 }, (_, i) => ({ name: String(i), hearts: i * 7 % 13, coals: i * 5 % 11, low: i % 4 === 3 }));
-	await db.batch(all.map((u, i) => add.bind(String(i).padStart(12, 'a'), u.name, u.hearts, u.coals, u.low && i % 8 === 3 ? 1 : 0, u.low && i % 8 === 7 ? 1 : 0)));
+	const add = db.prepare("INSERT INTO uploads (id, account, username, name, description, mods, minecraft, kubejs, mod_version, templates, created, search, search_mods, hearts, coals, reported, uploader_reported, broken) VALUES (?1, 'x', 'X', ?2, '', '[]', '1.21.1', '1', '1', 1, 1, 'thing', '', ?3, ?4, ?5, ?6, ?7)");
+	const all = Array.from({ length: 80 }, (_, i) => ({ name: String(i), hearts: i * 7 % 13, coals: i * 5 % 11, low: i % 4 === 3 ? 2 : i % 4 === 1 ? 1 : 0 }));
+	await db.batch(all.map((u, i) => add.bind(String(i).padStart(12, 'a'), u.name, u.hearts, u.coals, i % 8 === 3 ? 1 : 0, i % 8 === 7 ? 1 : 0, u.low === 1 || i % 16 === 3 ? 1 : 0)));
 	const by = compare => all.map((u, n) => ({ ...u, n })).sort((a, b) => a.low - b.low || compare(a, b) || b.n - a.n).map(u => u.name);
 
 	for (const [sort, expected] of [['', by(() => 0)], ['&sort=best', by((a, b) => b.hearts - b.coals - a.hearts + a.coals)]]) {
@@ -421,10 +504,10 @@ test('reported uploads come last on all pages together, however the list is sort
 
 	assert.equal((await call('GET', '/v1/uploads?sort=best&before=5')).status, 400);
 
-	for (const order of ['standing DESC, n DESC', 'standing DESC, score DESC, n DESC']) {
-		const place = order.includes('score') ? '(standing, score, n) < (1, 3, 50)' : '(standing, n) < (1, 50)';
+	for (const order of ['place DESC, n DESC', 'place DESC, score DESC, n DESC']) {
+		const place = order.includes('score') ? '(place, score, n) < (2, 3, 50)' : '(place, n) < (2, 50)';
 		const plan = (await db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM uploads WHERE ${place} ORDER BY ${order} LIMIT 25`).all()).results.map(r => r.detail).join();
-		assert.match(plan, /SEARCH uploads USING INDEX uploads_by_/, plan);
+		assert.match(plan, /SEARCH uploads USING INDEX uploads_(newest|best)/, plan);
 		assert.doesNotMatch(plan, /TEMP B-TREE/);
 	}
 });
